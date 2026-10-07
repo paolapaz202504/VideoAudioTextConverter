@@ -1,0 +1,12 @@
+node_modules/
+test/
+docs/
+storage/uploads/*
+!storage/uploads/.gitkeep
+storage/outputs/*
+!storage/outputs/.gitkeep
+storage/temp_tests/
+.env
+.DS_Store
+Thumbs.db
+npm-debug.log*
