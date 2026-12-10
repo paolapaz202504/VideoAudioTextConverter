@@ -17,11 +17,12 @@ export class QueueManager extends EventEmitter {
    * @param {import('./MetadataService.js').MetadataService} options.metadataService
    * @param {number} [options.concurrency=2] Max simultaneous FFmpeg processes
    */
-  constructor({ storageService, metadataService, concurrency = 2 }) {
+  constructor({ storageService, metadataService, concurrency = 2, config = null }) {
     super();
     this.storageService = storageService;
     this.metadataService = metadataService;
     this.concurrency = concurrency;
+    this.config = config;
 
     /** @type {Map<string, import('../models/Task.js').Task>} */
     this.tasks = new Map();
@@ -36,7 +37,7 @@ export class QueueManager extends EventEmitter {
       [TaskAction.COMPRESS_AUDIO]: new AudioCompressStrategy({ storageService, metadataService }),
       [TaskAction.VIDEO_TO_AUDIO]: new VideoToAudioStrategy({ storageService, metadataService }),
       [TaskAction.VIDEO_TO_VIDEO]: new VideoToVideoStrategy({ storageService, metadataService }),
-      [TaskAction.AUDIO_TO_TEXT]: new AudioToTextStrategy({ storageService, metadataService })
+      [TaskAction.AUDIO_TO_TEXT]: new AudioToTextStrategy({ storageService, metadataService, config })
     };
   }
 

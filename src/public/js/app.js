@@ -10,11 +10,15 @@ class MediaPressApp {
     this.tasks = new Map();
     this.uploadingJobs = new Map(); // Active upload tracking
     this.eventSource = null;
+    this.currentUser = null;
+    this.refreshTimer = null;
+    this.sseRetryTimer = null;
+    this.googleEnabled = false;
 
     this.cacheDomElements();
     this.bindEvents();
-    this.initSseConnection();
     this.updateIcons();
+    this.bootstrapAuth();
   }
 
   cacheDomElements() {
@@ -26,6 +30,7 @@ class MediaPressApp {
     this.videoToVideoSettings = document.getElementById('videoToVideoSettings');
     this.convertSettings = document.getElementById('convertSettings');
     this.audioToTextSettings = document.getElementById('audioToTextSettings');
+    this.whisperEngineNotice = document.getElementById('whisperEngineNotice');
     this.submitBtnText = document.getElementById('submitBtnText');
     this.dropzone = document.getElementById('dropzone');
     this.dropzoneHint = document.getElementById('dropzoneHint');
@@ -49,6 +54,25 @@ class MediaPressApp {
     this.queueList = document.getElementById('queueList');
     this.emptyQueueState = document.getElementById('emptyQueueState');
     this.queueBadge = document.getElementById('queueBadge');
+
+    // Auth & Changelog elements
+    this.authOverlay = document.getElementById('authOverlay');
+    this.authErrorBox = document.getElementById('authErrorBox');
+    this.googleLoginBtn = document.getElementById('googleLoginBtn');
+    this.googleStatusHint = document.getElementById('googleStatusHint');
+    this.adminLoginForm = document.getElementById('adminLoginForm');
+    this.adminLoginBtn = document.getElementById('adminLoginBtn');
+    this.loginUsername = document.getElementById('loginUsername');
+    this.loginPassword = document.getElementById('loginPassword');
+    this.userHeaderBox = document.getElementById('userHeaderBox');
+    this.userAvatar = document.getElementById('userAvatar');
+    this.userFallbackIcon = document.getElementById('userFallbackIcon');
+    this.userDisplayName = document.getElementById('userDisplayName');
+    this.logoutBtn = document.getElementById('logoutBtn');
+    this.versionBadgeBtn = document.getElementById('versionBadgeBtn');
+    this.appVersionText = document.getElementById('appVersionText');
+    this.changelogModal = document.getElementById('changelogModal');
+    this.closeChangelogBtn = document.getElementById('closeChangelogBtn');
   }
 
   bindEvents() {
@@ -98,6 +122,250 @@ class MediaPressApp {
 
     // Form submit
     this.mediaForm.addEventListener('submit', (e) => this.handleSubmit(e));
+
+    // Auth & Changelog events
+    this.adminLoginForm.addEventListener('submit', (e) => this.handleAdminLogin(e));
+    this.googleLoginBtn.addEventListener('click', () => this.handleGoogleLogin());
+    this.logoutBtn.addEventListener('click', () => this.handleLogout());
+
+    this.versionBadgeBtn.addEventListener('click', () => this.toggleChangelogModal(true));
+    this.closeChangelogBtn.addEventListener('click', () => this.toggleChangelogModal(false));
+    this.changelogModal.addEventListener('click', (e) => {
+      if (e.target === this.changelogModal) this.toggleChangelogModal(false);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !this.changelogModal.classList.contains('hidden')) {
+        this.toggleChangelogModal(false);
+      }
+    });
+
+    // Listen for same-origin Google OAuth popup callback messages
+    window.addEventListener('message', (event) => {
+      if (event.origin !== window.location.origin) return;
+      const data = event.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'MEDIAPRESS_OAUTH_SUCCESS' && data.user) {
+        this.onAuthenticated(data.user);
+      } else if (data.type === 'MEDIAPRESS_OAUTH_ERROR') {
+        this.showAuthError(data.message || 'No se pudo completar el inicio de sesión con Google.');
+      }
+    });
+  }
+
+  toggleChangelogModal(show) {
+    if (show) {
+      this.changelogModal.classList.remove('hidden');
+    } else {
+      this.changelogModal.classList.add('hidden');
+    }
+    this.updateIcons();
+  }
+
+  showAuthError(message) {
+    if (!message) {
+      this.authErrorBox.classList.add('hidden');
+      this.authErrorBox.textContent = '';
+      return;
+    }
+    this.authErrorBox.textContent = message;
+    this.authErrorBox.classList.remove('hidden');
+  }
+
+  async bootstrapAuth() {
+    try {
+      const cfgRes = await fetch('/api/auth/config', { credentials: 'same-origin' });
+      if (cfgRes.ok) {
+        const cfg = await cfgRes.json();
+        this.googleEnabled = Boolean(cfg.googleEnabled);
+        if (cfg.version && this.appVersionText) {
+          this.appVersionText.textContent = `v${cfg.version}`;
+        }
+        if (this.whisperEngineNotice) {
+          if (cfg.transcriptionProvider === 'groq') {
+            this.whisperEngineNotice.innerHTML =
+              'Transcripción en la nube con <strong>Groq Whisper</strong> (alta velocidad). Genera texto con marcas de tiempo <code>[hh:mm:ss]</code>.';
+          } else if (cfg.transcriptionProvider === 'openai') {
+            this.whisperEngineNotice.innerHTML =
+              'Transcripción en la nube con <strong>OpenAI Whisper API</strong>. Genera texto con marcas de tiempo <code>[hh:mm:ss]</code>.';
+          } else {
+            this.whisperEngineNotice.innerHTML =
+              'Transcripción local con <strong>OpenAI Whisper (DEV)</strong>. Genera texto con marcas de tiempo <code>[hh:mm:ss]</code>.';
+          }
+        }
+        if (!this.googleEnabled) {
+          this.googleLoginBtn.disabled = true;
+          this.googleStatusHint.textContent = 'Google OAuth pendiente de configurar en el servidor. Usa acceso administrador mientras tanto.';
+          this.googleStatusHint.classList.remove('hidden');
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+
+    const user = await this.checkSession();
+    if (user) {
+      this.onAuthenticated(user);
+    } else {
+      this.showLoginOverlay();
+    }
+  }
+
+  async checkSession() {
+    try {
+      const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.authenticated && data.user) return data.user;
+      }
+
+      // Attempt silent refresh using HttpOnly refresh cookie
+      const refRes = await fetch('/api/auth/refresh', {
+        method: 'POST',
+        credentials: 'same-origin'
+      });
+      if (refRes.ok) {
+        const refData = await refRes.json();
+        if (refData.user) return refData.user;
+      }
+    } catch {
+      // Not authenticated
+    }
+    return null;
+  }
+
+  showLoginOverlay(message = '') {
+    this.currentUser = null;
+    if (this.eventSource) {
+      this.eventSource.close();
+      this.eventSource = null;
+    }
+    if (this.refreshTimer) {
+      clearInterval(this.refreshTimer);
+      this.refreshTimer = null;
+    }
+    if (this.sseRetryTimer) {
+      clearTimeout(this.sseRetryTimer);
+      this.sseRetryTimer = null;
+    }
+
+    this.userHeaderBox.classList.add('hidden');
+    this.userHeaderBox.classList.remove('flex');
+    this.authOverlay.classList.remove('hidden');
+    this.showAuthError(message);
+    this.updateIcons();
+  }
+
+  onAuthenticated(user) {
+    this.currentUser = user;
+    this.showAuthError('');
+    this.authOverlay.classList.add('hidden');
+
+    this.userDisplayName.textContent = user.name || user.username || user.email;
+    if (user.avatar) {
+      this.userAvatar.src = user.avatar;
+      this.userAvatar.classList.remove('hidden');
+      this.userFallbackIcon.classList.add('hidden');
+    } else {
+      this.userAvatar.classList.add('hidden');
+      this.userFallbackIcon.classList.remove('hidden');
+    }
+    this.userHeaderBox.classList.remove('hidden');
+    this.userHeaderBox.classList.add('flex');
+
+    this.initSseConnection();
+
+    // Schedule silent token refresh every 20 minutes
+    if (this.refreshTimer) clearInterval(this.refreshTimer);
+    this.refreshTimer = setInterval(async () => {
+      try {
+        const r = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' });
+        if (!r.ok) {
+          this.showLoginOverlay('Tu sesión expiró. Inicia sesión nuevamente.');
+        }
+      } catch {
+        // Retry on next cycle
+      }
+    }, 20 * 60 * 1000);
+
+    this.updateIcons();
+  }
+
+  handleGoogleLogin() {
+    this.showAuthError('');
+    if (!this.googleEnabled) {
+      this.showAuthError('Google OAuth aún no está configurado en el servidor.');
+      return;
+    }
+
+    const width = 500;
+    const height = 620;
+    const left = Math.max(0, Math.round((window.screen.width - width) / 2));
+    const top = Math.max(0, Math.round((window.screen.height - height) / 2));
+    const popup = window.open(
+      '/api/auth/google',
+      'MediaPressGoogleOAuth',
+      `width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`
+    );
+
+    // Fallback to full-page redirect if popup was blocked by browser
+    if (!popup || popup.closed) {
+      window.location.href = '/api/auth/google';
+      return;
+    }
+
+    const pollTimer = setInterval(async () => {
+      if (popup.closed) {
+        clearInterval(pollTimer);
+        if (!this.currentUser) {
+          const user = await this.checkSession();
+          if (user) this.onAuthenticated(user);
+        }
+      }
+    }, 600);
+  }
+
+  async handleAdminLogin(e) {
+    e.preventDefault();
+    this.showAuthError('');
+    this.adminLoginBtn.disabled = true;
+
+    try {
+      const res = await fetch('/api/auth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          grant_type: 'password',
+          username: this.loginUsername.value.trim(),
+          password: this.loginPassword.value
+        })
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.user) {
+        this.showAuthError(data.message || 'Credenciales inválidas.');
+        return;
+      }
+
+      this.loginPassword.value = '';
+      this.onAuthenticated(data.user);
+    } catch {
+      this.showAuthError('Error de conexión con el servidor de autenticación.');
+    } finally {
+      this.adminLoginBtn.disabled = false;
+    }
+  }
+
+  async handleLogout() {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+    } catch {
+      // Ignore network error on logout
+    }
+    this.tasks.clear();
+    this.uploadingJobs.clear();
+    this.renderQueue();
+    this.showLoginOverlay();
   }
 
   updateIcons() {
@@ -225,6 +493,7 @@ class MediaPressApp {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', url, true);
+      xhr.withCredentials = true;
 
       xhr.upload.addEventListener('progress', (e) => {
         if (e.lengthComputable) {
@@ -238,6 +507,11 @@ class MediaPressApp {
       });
 
       xhr.addEventListener('load', () => {
+        if (xhr.status === 401) {
+          this.showLoginOverlay('Tu sesión expiró. Inicia sesión nuevamente.');
+          reject(new Error('Sesión expirada. Por favor inicia sesión nuevamente.'));
+          return;
+        }
         if (xhr.status >= 200 && xhr.status < 300) {
           try {
             const data = JSON.parse(xhr.responseText);
@@ -397,9 +671,19 @@ class MediaPressApp {
       this.renderQueue();
     });
 
-    this.eventSource.onerror = () => {
+    this.eventSource.onerror = async () => {
+      if (!this.currentUser) return;
+      if (this.eventSource) {
+        this.eventSource.close();
+        this.eventSource = null;
+      }
+      const stillValid = await this.checkSession();
+      if (!stillValid) {
+        this.showLoginOverlay('Tu sesión expiró. Inicia sesión nuevamente.');
+        return;
+      }
       console.warn('SSE connection interrupted, retrying in 3s...');
-      setTimeout(() => this.initSseConnection(), 3000);
+      this.sseRetryTimer = setTimeout(() => this.initSseConnection(), 3000);
     };
   }
 

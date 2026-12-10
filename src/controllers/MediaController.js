@@ -231,11 +231,17 @@ export class MediaController {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
     // Send initial snapshot
     const initialTasks = this.queueManager.getAllTasks().map((t) => t.toJSON());
     res.write(`event: snapshot\ndata: ${JSON.stringify(initialTasks)}\n\n`);
+
+    // Keep SSE connection alive across reverse proxies (Render / Nginx)
+    const heartbeatTimer = setInterval(() => {
+      res.write(': keep-alive\n\n');
+    }, 25000);
 
     const onProgress = (data) => {
       res.write(`event: taskProgress\ndata: ${JSON.stringify(data)}\n\n`);
@@ -260,6 +266,7 @@ export class MediaController {
     this.queueManager.on('taskFailed', onFailed);
 
     req.on('close', () => {
+      clearInterval(heartbeatTimer);
       this.queueManager.off('taskProgress', onProgress);
       this.queueManager.off('taskUpdated', onUpdated);
       this.queueManager.off('taskAdded', onUpdated);

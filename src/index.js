@@ -1,14 +1,19 @@
+import { loadConfig } from './config/env.js';
 import { AppServer } from './server.js';
 
-const PORT = process.env.PORT || 3000;
-const CONCURRENCY = parseInt(process.env.CONCURRENCY, 10) || 2;
+try {
+  const config = loadConfig();
+  const server = new AppServer({
+    port: config.port,
+    concurrency: config.concurrency,
+    config
+  });
 
-const server = new AppServer({
-  port: PORT,
-  concurrency: CONCURRENCY
-});
-
-server.start().catch((err) => {
-  console.error('Fatal error starting server:', err);
+  server.start().catch((err) => {
+    console.error('Fatal error starting server:', err);
+    process.exit(1);
+  });
+} catch (err) {
+  console.error(err.message);
   process.exit(1);
-});
+}

@@ -1,0 +1,12 @@
+node_modules
+.git
+.gitignore
+.env
+.env.*
+storage/uploads/*
+storage/outputs/*
+storage/temp_tests
+test
+docs
+*.log
+README.md

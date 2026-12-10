@@ -1,12 +1,13 @@
 {
   "name": "convertvideoaudio",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "version": "1.1.0",
+  "description": "MediaPress Studio - Video/Audio Converter, Compressor & Transcriber",
+  "main": "src/index.js",
   "type": "module",
   "scripts": {
     "start": "node src/index.js",
-    "dev": "node --watch src/index.js"
+    "dev": "node --watch src/index.js",
+    "test:qa": "node test/qa-auth-cloud-test.js"
   },
   "keywords": [],
   "author": "",
@@ -14,9 +15,15 @@
   "dependencies": {
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
     "@ffprobe-installer/ffprobe": "^2.1.2",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.7.6",
     "fluent-ffmpeg": "^2.1.3",
-    "multer": "^2.4.0"
+    "helmet": "^9.0.0",
+    "jsonwebtoken": "^9.0.3",
+    "multer": "^2.4.0",
+    "zod": "^4.6.7"
   }
 }

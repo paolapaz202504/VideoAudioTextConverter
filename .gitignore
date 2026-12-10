@@ -7,6 +7,8 @@ storage/outputs/*
 !storage/outputs/.gitkeep
 storage/temp_tests/
 .env
+.env.*
+!.env.example
 .DS_Store
 Thumbs.db
 npm-debug.log*
